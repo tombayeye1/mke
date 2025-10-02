@@ -1,0 +1,121 @@
+<!-- client/index.html -->
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>MathBuddy — Chat Math Tutor</title>
+  <style>
+    body{font-family:system-ui, Arial; background:#f3f6ff; margin:0; padding:0; display:flex; height:100vh;}
+    .app{margin:auto; width:920px; max-width:96%; background:white; border-radius:12px; box-shadow:0 10px 30px rgba(20,20,60,0.08); overflow:hidden; display:flex; flex-direction:column;}
+    header{padding:18px 20px; background:linear-gradient(90deg,#6b8cff,#9ad0ff); color:#fff;}
+    .chat{padding:20px; flex:1; overflow:auto;}
+    .input{display:flex; padding:12px; border-top:1px solid #eee;}
+    input[type="text"]{flex:1; padding:10px 12px; border-radius:8px; border:1px solid #ddd;}
+    button{margin-left:8px; padding:10px 12px; border-radius:8px; border:none; background:#5560f0; color:#fff;}
+    .bubble{display:inline-block; margin:8px 0; padding:10px 12px; border-radius:12px; max-width:78%;}
+    .user{background:#e1f0ff; align-self:flex-end;}
+    .bot{background:#f5f5f8; align-self:flex-start;}
+    .meta{font-size:12px;color:#666;margin-top:6px}
+    #graph { height: 320px; border-radius:8px; margin-top:12px; }
+  </style>
+  <script src="https://www.desmos.com/api/v1.6/calculator.js?apiKey=YOUR_DESMOS_KEY"></script>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h2>MathBuddy — Your friendly math AI</h2>
+      <div class="meta">Ask anything: solve, derivative, integrate, graph y=x^2-4x+3, or type "quiz me"</div>
+    </header>
+
+    <div class="chat" id="chat"></div>
+
+    <div class="input">
+      <input id="msg" placeholder="Type: solve x^2-4x+3 = 0  — or: graph y = x^2 - 4x + 3" />
+      <button id="send">Send</button>
+    </div>
+  </div>
+
+  <script>
+    const chat = document.getElementById('chat');
+    const send = document.getElementById('send');
+    const msg = document.getElementById('msg');
+    const SERVER = 'http://localhost:4000';
+
+    function addBubble(text, who='bot') {
+      const b = document.createElement('div');
+      b.className = 'bubble ' + (who==='user' ? 'user' : 'bot');
+      b.innerHTML = text;
+      chat.appendChild(b);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    async function handleInput(raw) {
+      const text = raw.trim();
+      if (!text) return;
+      addBubble(text, 'user');
+
+      // graph request
+      if (/^graph\s+/i.test(text) || /^y\s*=/i.test(text)) {
+        addBubble('Plotting graph...', 'bot');
+        // show Desmos embed
+        const graphDiv = document.createElement('div');
+        graphDiv.id = 'graph';
+        chat.appendChild(graphDiv);
+        chat.scrollTop = chat.scrollHeight;
+        // initialize desmos
+        const elt = graphDiv;
+        const calc = Desmos.GraphingCalculator(elt, { expressionsCollapsed: true });
+        const eq = text.replace(/^graph\s*/i,'');
+        calc.setExpression({ id: 'graph1', latex: Desmos.convertToLatex ? Desmos.convertToLatex(eq) : eq });
+        return;
+      }
+
+      // quiz
+      if (/quiz me|quiz/i.test(text)) {
+        addBubble('Generating quiz... (medium)', 'bot');
+        const r = await fetch(SERVER + '/api/quiz/medium');
+        const j = await r.json();
+        const qtext = j.quiz.map((q,i) => `<b>Q${i+1}:</b> ${q.q}`).join('<br>');
+        addBubble(qtext, 'bot');
+        return;
+      }
+
+      // otherwise send to /api/solve
+      addBubble('Thinking... 🤔', 'bot');
+      try {
+        const r = await fetch(SERVER + '/api/solve', {
+          method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ input: text })
+        });
+        const j = await r.json();
+        if (j.error) {
+          addBubble('Error: ' + j.error, 'bot');
+          return;
+        }
+        // present Newton output nicely
+        if (j.source === 'newton' && j.body) {
+          // Newton returns fields like result and steps (sometimes)
+          if (j.body.result) {
+            addBubble(`<b>Result:</b><br><pre>${j.body.result}</pre>`, 'bot');
+          } else if (j.body.result === undefined && j.body.output) {
+            addBubble(`<pre>${JSON.stringify(j.body, null, 2)}</pre>`, 'bot');
+          } else {
+            addBubble(`<pre>${JSON.stringify(j.body, null, 2)}</pre>`, 'bot');
+          }
+        } else if (j.source === 'mathjs') {
+          addBubble(`<b>Result (mathjs):</b> ${j.body.result}`, 'bot');
+        } else {
+          addBubble(`<pre>${JSON.stringify(j, null, 2)}</pre>`, 'bot');
+        }
+      } catch(err) {
+        addBubble('Server error: ' + err.message, 'bot');
+      }
+    }
+
+    send.addEventListener('click', ()=> { handleInput(msg.value); msg.value=''; });
+    msg.addEventListener('keydown', e=> { if (e.key === 'Enter') { handleInput(msg.value); msg.value=''; } });
+
+    // greet
+    addBubble('Hey — I can solve, show steps, derive, integrate, and graph. Try: "solve x^2-4x+3=0" or "derive sin(x)*x".', 'bot');
+  </script>
+</body>
+</html>
